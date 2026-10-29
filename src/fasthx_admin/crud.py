@@ -134,6 +134,11 @@ def _normalize_depends_on(field: dict) -> None:
     Either way each condition may carry a leading ``!`` to invert it (holds
     while the checkbox is *unchecked*).
 
+    A condition may instead be a value match, ``key=value``, for a select or
+    other non-checkbox control: it holds while the control's value — or, for a
+    select, its selected option's label — is ``value``. ``key=a|b`` matches
+    either. Values can't contain ``,`` or ``|``.
+
     Both collapse into one ``data-depends-on`` attribute for the client JS:
     a comma-separated condition list, prefixed with ``any:`` in the any-of
     case. Sharing one attribute keeps fields with identical conditions in a
@@ -168,32 +173,70 @@ def _normalize_depends_on(field: dict) -> None:
     field["depends_on_collapsed"] = not visible
 
 
-def _depends_on_holds(field: dict, form_data) -> bool:
+def _parse_depends_on(dep: str):
+    """Split a normalized ``data-depends-on`` string into its parts.
+
+    Returns ``(any_mode, conditions)`` where each condition is
+    ``(key, negated, values)`` — ``values`` is ``None`` for a checkbox
+    condition, or the set of accepted values for a ``key=value`` one.
+    """
+    any_mode = dep.startswith("any:")
+    raw = dep[4:] if any_mode else dep
+    conditions = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        negated = part.startswith("!")
+        if negated:
+            part = part[1:]
+        key, sep, wanted = part.partition("=")
+        values = {v.strip() for v in wanted.split("|")} if sep else None
+        conditions.append((key.strip(), negated, values))
+    return any_mode, conditions
+
+
+def _value_condition_keys(fields) -> set:
+    """Keys that some field's ``depends_on`` matches by value (``key=value``)."""
+    keys = set()
+    for field in fields:
+        dep = field.get("depends_on")
+        if dep:
+            keys.update(k for k, _, values in _parse_depends_on(dep)[1] if values is not None)
+    return keys
+
+
+def _depends_on_holds(field: dict, form_data, labels: dict | None = None) -> bool:
     """Whether a field's ``depends_on`` conditions hold for a submitted form.
 
     Conditional fields are hidden client-side, never removed, so a hidden one
     still posts its (empty) value. Re-evaluating the conditions here — from the
-    same checkboxes the browser looked at, an unchecked box simply being absent
+    same controls the browser looked at, an unchecked box simply being absent
     from the form data — keeps a required-but-hidden field from failing
     validation for a value the user was never shown a place to enter.
 
-    Mirrors ``initDependsOn()`` in app.js against the normalized
+    ``labels`` maps a select's key to the label of its submitted option, so a
+    ``key=value`` condition can match the label the browser matched on (the
+    form only posts the option's value, e.g. a foreign key id).
+
+    Mirrors ``dependsOnHolds()`` in app.js against the normalized
     ``data-depends-on`` string ``_normalize_depends_on()`` produces.
     """
     dep = field.get("depends_on")
     if not dep:
         return True
-    any_mode = dep.startswith("any:")
-    raw = dep[4:] if any_mode else dep
-    conditions = [c.strip() for c in raw.split(",") if c.strip()]
+    any_mode, conditions = _parse_depends_on(dep)
     if not conditions:
         return True
+    labels = labels or {}
 
-    def holds(condition: str) -> bool:
-        negated = condition.startswith("!")
-        key = condition[1:] if negated else condition
-        checked = str(form_data.get(key, "")) in ("true", "1", "on", "True")
-        return not checked if negated else checked
+    def holds(condition) -> bool:
+        key, negated, values = condition
+        if values is None:
+            result = str(form_data.get(key, "")) in ("true", "1", "on", "True")
+        else:
+            result = str(form_data.get(key, "")) in values or labels.get(key) in values
+        return not result if negated else result
 
     return any(map(holds, conditions)) if any_mode else all(map(holds, conditions))
 
@@ -2284,7 +2327,7 @@ class CRUDView(_AuditMixin):
             form_data = await request.form()
             item = model()
             try:
-                view._apply_form_data(item, form_data)
+                view._apply_form_data(item, form_data, db)
                 view.on_model_change(item, form_data, is_new=True, db=db, request=request)
                 db.add(item)
                 db.commit()
@@ -2403,7 +2446,7 @@ class CRUDView(_AuditMixin):
             form_data = await request.form()
             old_snapshot = view._audit_snapshot(item) if view.audit_log else None
             try:
-                view._apply_form_data(item, form_data)
+                view._apply_form_data(item, form_data, db)
                 view.on_model_change(item, form_data, is_new=False, db=db, request=request)
                 db.commit()
             except ValidationError as e:
@@ -2523,9 +2566,33 @@ class CRUDView(_AuditMixin):
             fields.append(f)
         return fields
 
-    def _apply_form_data(self, item, form_data):
+    def _condition_labels(self, db: Session | None, form_data) -> dict:
+        """Labels of the submitted options for selects that ``key=value``
+        conditions match on, so those conditions can match by label the way
+        the browser does. Only foreign key selects need a lookup — a static
+        ``choices`` list carries its labels with it."""
+        labels = {}
+        for key in _value_condition_keys(self.form_fields):
+            value = form_data.get(key)
+            if not value:
+                continue
+            fk = self.foreign_keys.get(key)
+            if fk is not None and db is not None:
+                target_model = _model_registry.get(fk.column.table.name)
+                if target_model is not None:
+                    related = db.get(target_model, _coerce_column_value(fk.column, value))
+                    labels[key] = str(related) if related is not None else None
+                continue
+            field = next((f for f in self.form_fields if f["key"] == key), None)
+            for choice_value, choice_label in (field or {}).get("choices") or []:
+                if str(choice_value) == str(value):
+                    labels[key] = str(choice_label)
+        return labels
+
+    def _apply_form_data(self, item, form_data, db: Session | None = None):
         """Apply form data to a model instance."""
         mapper = inspect(self.model)
+        labels = self._condition_labels(db, form_data)
         for field in self.form_fields:
             key = field["key"]
             if field.get("virtual"):
@@ -2533,7 +2600,7 @@ class CRUDView(_AuditMixin):
                 # still has to carry a value — on_model_change consumes it.
                 if (
                     field.get("required")
-                    and _depends_on_holds(field, form_data)
+                    and _depends_on_holds(field, form_data, labels)
                     and not _has_form_value(form_data, key)
                 ):
                     label = field.get("label") or key.replace("_", " ").title()
@@ -2542,9 +2609,9 @@ class CRUDView(_AuditMixin):
             if field.get("type") == "file":
                 # File uploads need special handling: save to disk and store
                 # the resulting filename on the column (not the UploadFile).
-                self._apply_file_field(item, field, form_data)
+                self._apply_file_field(item, field, form_data, labels)
                 continue
-            if not _depends_on_holds(field, form_data) and field.get(
+            if not _depends_on_holds(field, form_data, labels) and field.get(
                 "clear_when_hidden", True
             ):
                 # A field whose depends_on conditions don't hold was hidden from
@@ -2570,7 +2637,7 @@ class CRUDView(_AuditMixin):
                 if (
                     not value and value != 0 and value is not False
                     and field.get("required")
-                    and _depends_on_holds(field, form_data)
+                    and _depends_on_holds(field, form_data, labels)
                 ):
                     label = field.get("label") or key.replace("_", " ").title()
                     raise ValidationError(f"{label} is required")
@@ -2583,7 +2650,7 @@ class CRUDView(_AuditMixin):
                 is_bool = col is not None and type(col.type).__name__.upper() == "BOOLEAN"
                 if is_bool:
                     setattr(item, key, False)
-                elif field.get("required") and _depends_on_holds(field, form_data):
+                elif field.get("required") and _depends_on_holds(field, form_data, labels):
                     # A required field the browser never submitted (disabled or
                     # dropped from the form) is still a missing value.
                     label = field.get("label") or key.replace("_", " ").title()
@@ -2605,7 +2672,7 @@ class CRUDView(_AuditMixin):
         elif col.nullable:
             setattr(item, key, None)
 
-    def _apply_file_field(self, item, field, form_data):
+    def _apply_file_field(self, item, field, form_data, labels: dict | None = None):
         """Save an uploaded file for a ``type: "file"`` form field.
 
         The uploaded file is written to disk and the resulting (relative) name
@@ -2630,7 +2697,7 @@ class CRUDView(_AuditMixin):
         if not filename:
             if (
                 field.get("required")
-                and _depends_on_holds(field, form_data)
+                and _depends_on_holds(field, form_data, labels)
                 and not getattr(item, key, None)
             ):
                 raise ValidationError(f"{label} is required")

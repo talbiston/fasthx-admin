@@ -545,7 +545,7 @@ Customize individual form fields with extra attributes or replace their type ent
 | `hx_target` | HTMX `hx-target` selector | `"hx_target": "#other_field"` |
 | `hx_trigger` | HTMX `hx-trigger` event (defaults to `"change"`) | `"hx_trigger": "change"` |
 | `hx_swap` | HTMX `hx-swap` strategy (defaults to `"innerHTML"`) | `"hx_swap": "outerHTML"` |
-| `depends_on` | Checkbox field key (or list of keys) — this field is visible only while **all** of them are checked. Prefix a key with `!` to invert it (holds while *unchecked*) | `"depends_on": ["!wan1_is_pppoe", "!wan1_is_dhcp"]` |
+| `depends_on` | Checkbox field key (or list of keys) — this field is visible only while **all** of them are checked. Prefix a key with `!` to invert it (holds while *unchecked*). Use `key=value` (or `key=a\|b`) to match a select's value or selected label instead | `"depends_on": ["!wan1_is_pppoe", "!wan1_is_dhcp"]` |
 | `depends_on_any` | Same, but visible while **any** one of them holds | `"depends_on_any": ["is_ha", "is_cluster"]` |
 | `clear_when_hidden` | Whether a field hidden by its `depends_on` conditions is cleared on save instead of writing back the value it still holds. Defaults to `True` — set `False` where the stored value must survive being hidden | `"clear_when_hidden": False` |
 | `autofill` | On a checkbox — map of `{field_key: spec}` to fill while it is checked. A bare `spec` only fills; add `{"value": ..., "lock": True}` to also hold the field read-only while the box stays checked, or `{"lock": True}` with no value to lock without filling | `"autofill": {"wan1": {"value": "0.0.0.0/0", "lock": True}, "wan1_gw": "0.0.0.0"}` |
@@ -651,6 +651,35 @@ form_widget_overrides = {
 
 Each entry in either list can be negated independently with `!`. Setting both
 keys on one field raises a `ValueError` at startup — pick one.
+
+**Matching a select's value — `key=value`:**
+
+A condition can match a select (or any non-checkbox control) instead of a
+checkbox. It holds while the control's value **or its selected option's label**
+equals the given value; separate alternatives with `|`. Matching the label means
+a foreign key select can be keyed on a row's name rather than an id that differs
+between environments:
+
+```python
+form_widget_overrides = {
+    # Only for the 5G model — matched on the option label FortiGate-50G-5G
+    "sim1_data_plan": {
+        "depends_on": "cpe_hw_type_id=FortiGate-50G-5G",
+        "type": "select",
+        "choices": [("VZ", "VZ"), ("TMO", "TMO"), ("ATT", "ATT")],
+    },
+    # Either of two static choices, matched on value
+    "support_contact": {"depends_on": "tier=gold|silver"},
+    # Negated: everything except the 5G model
+    "wired_uplink": {"depends_on": "!cpe_hw_type_id=FortiGate-50G-5G"},
+}
+```
+
+Value conditions mix freely with checkbox ones in a list or `depends_on_any`,
+and save-time clearing (`clear_when_hidden`) and `required` checks use them the
+same way. A foreign key select's label is its target row's `str()`, so the FK
+needs a `relationship()` on the model (it already does if the select has
+options). Values can't contain `,` or `|`.
 
 > **Hiding is visual only.** A hidden field is collapsed with CSS but still submits its
 > current value, so a stale value can be saved for a field the user can no longer see.

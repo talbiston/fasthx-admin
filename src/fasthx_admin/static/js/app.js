@@ -467,7 +467,49 @@ function syncTomSelect(target) {
     });
 }
 
-// Conditional field visibility — show/hide fields based on a checkbox value
+// Parse a data-depends-on string into {anyMode, conditions}. Each condition is
+// {name, negated, values}: values is null for a checkbox condition ("key" /
+// "!key"), or the accepted values for a value match ("key=a|b"). Mirrors
+// _parse_depends_on() on the server.
+function parseDependsOn(key) {
+    var anyMode = key.slice(0, 4) === 'any:';
+    var conditions = [];
+    (anyMode ? key.slice(4) : key).split(',').forEach(function (part) {
+        var name = part.trim();
+        if (!name) return;
+        var negated = name.charAt(0) === '!';
+        if (negated) name = name.slice(1);
+        var values = null;
+        var eq = name.indexOf('=');
+        if (eq !== -1) {
+            values = name.slice(eq + 1).split('|').map(function (v) { return v.trim(); });
+            name = name.slice(0, eq).trim();
+        }
+        conditions.push({ name: name, negated: negated, values: values });
+    });
+    return { anyMode: anyMode, conditions: conditions };
+}
+
+// Whether one condition holds for its control. A value match compares the
+// control's value and, for a select, its selected option's label — so a
+// foreign key select can be matched by name rather than an environment-specific
+// id. Mirrors _depends_on_holds() on the server.
+function dependsOnHolds(c, ctrl) {
+    var result;
+    if (c.values === null) {
+        result = ctrl.checked;
+    } else {
+        var current = [ctrl.value];
+        if (ctrl.tagName === 'SELECT' && ctrl.selectedIndex >= 0) {
+            current.push(ctrl.options[ctrl.selectedIndex].text.trim());
+        }
+        result = current.some(function (v) { return c.values.indexOf(v) !== -1; });
+    }
+    return c.negated ? !result : result;
+}
+
+// Conditional field visibility — show/hide fields based on a checkbox, or on
+// a select's value ("key=value")
 function initDependsOn(root) {
     var container = root || document;
     // Find all fields that depend on another field
@@ -481,21 +523,21 @@ function initDependsOn(root) {
 
     Object.keys(groups).forEach(function (key) {
         // "a,b" -> every condition must hold; "any:a,b" -> at least one must.
-        // A leading "!" inverts a condition: it holds while UNchecked.
-        var anyMode = key.slice(0, 4) === 'any:';
+        // A leading "!" inverts a condition: it holds while UNchecked (or, for
+        // "key=value", while the value doesn't match).
+        var parsed = parseDependsOn(key);
+        var anyMode = parsed.anyMode;
         var conditions = [];
         var missing = false;
-        (anyMode ? key.slice(4) : key).split(',').forEach(function (part) {
-            var name = part.trim();
-            var negated = name.charAt(0) === '!';
-            var ctrl = document.getElementById(negated ? name.slice(1) : name);
+        parsed.conditions.forEach(function (c) {
+            var ctrl = document.getElementById(c.name);
             // Bail on a group with an unrendered controller rather than judge
             // it on the conditions we can see — leave the field as rendered.
             if (!ctrl) { missing = true; return; }
-            conditions.push({ ctrl: ctrl, negated: negated });
+            conditions.push({ ctrl: ctrl, cond: c });
         });
         if (missing || !conditions.length) return;
-        var holds = function (c) { return c.negated ? !c.ctrl.checked : c.ctrl.checked; };
+        var holds = function (c) { return dependsOnHolds(c.cond, c.ctrl); };
         // isInit: apply the state with no animation. Sections render as a
         // collapsed accordion, so on first paint scrollHeight is 0 for every
         // field in a closed panel — animating would pin max-height at 0px with
@@ -716,18 +758,15 @@ function initExclusive(root) {
 function fieldIsHidden(el) {
     var wrap = el.closest('[data-depends-on]');
     if (!wrap) return false;
-    var key = wrap.getAttribute('data-depends-on');
-    var anyMode = key.slice(0, 4) === 'any:';
+    var parsed = parseDependsOn(wrap.getAttribute('data-depends-on'));
+    var anyMode = parsed.anyMode;
     var results = [];
-    (anyMode ? key.slice(4) : key).split(',').forEach(function (part) {
-        var name = part.trim();
-        if (!name) return;
-        var negated = name.charAt(0) === '!';
-        var ctrl = document.getElementById(negated ? name.slice(1) : name);
+    parsed.conditions.forEach(function (c) {
+        var ctrl = document.getElementById(c.name);
         // An unrendered controller means we can't judge the group — treat the
         // field as visible, matching initDependsOn()'s bail-out.
         if (!ctrl) { results.push(true); return; }
-        results.push(negated ? !ctrl.checked : ctrl.checked);
+        results.push(dependsOnHolds(c, ctrl));
     });
     if (!results.length) return false;
     var visible = anyMode
