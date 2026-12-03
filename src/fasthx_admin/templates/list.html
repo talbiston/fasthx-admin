@@ -707,10 +707,40 @@
             .catch(function() {});
     }
 
+    /* Poll only while the tab is visible: background tabs left open all day
+       were most of the poll traffic, and nobody sees their updates anyway.
+       Polling stops when the tab is hidden; on return it polls at once so the
+       page is current, then resumes the interval. */
+    var timer = null;
+    function isVisible() { return document.visibilityState !== 'hidden'; }
+    function start() {
+        if (timer === null) timer = setInterval(doPoll, pollInterval);
+    }
+    function stop() {
+        if (timer !== null) { clearInterval(timer); timer = null; }
+    }
+    function onVisibilityChange() {
+        if (isVisible()) { doPoll(); start(); } else { stop(); }
+    }
+
+    /* A boosted form submit can swap in a fresh list page in the same
+       document and re-run this script: tear down the previous poller first
+       so intervals and listeners don't pile up. */
+    if (window.__fhxListPoller) window.__fhxListPoller.destroy();
+    var startDelay = null;
+    window.__fhxListPoller = {
+        destroy: function() {
+            stop();
+            if (startDelay !== null) clearTimeout(startDelay);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     /* Initial poll after a short delay, then repeat */
-    setTimeout(function() {
-        doPoll();
-        setInterval(doPoll, pollInterval);
+    startDelay = setTimeout(function() {
+        startDelay = null;
+        if (isVisible()) { doPoll(); start(); }
     }, 1000);
 })();
 </script>
