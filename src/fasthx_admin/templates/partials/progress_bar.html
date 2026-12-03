@@ -1,7 +1,7 @@
 <tr class="progress-row" id="progress-{{ view_name }}-{{ item_id }}"
     {% if progress < 100 and status != 'Error' %}
     hx-get="/{{ view_name }}/{{ item_id }}/progress"
-    hx-trigger="every 2s"
+    hx-trigger="every 2s [document.visibilityState !== 'hidden']"
     hx-swap="outerHTML"
     {% endif %}>
     <td colspan="{{ colspan }}">

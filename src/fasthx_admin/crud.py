@@ -1340,7 +1340,7 @@ class CRUDView(_AuditMixin):
     can_edit = True
     can_delete = True
     htmx_columns = None
-    batch_poll_interval = 5
+    batch_poll_interval = 10  # seconds between batched htmx_columns polls on list pages
     column_filters = None
     column_header_filters = None
     detail_columns = None
