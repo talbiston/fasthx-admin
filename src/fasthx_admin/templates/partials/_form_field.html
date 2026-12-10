@@ -46,7 +46,8 @@
             hx-trigger="{{ field.get('hx_trigger', 'change') }}"
             hx-target="{{ field.get('hx_target', '') }}"
             hx-swap="{{ field.get('hx_swap', 'innerHTML') }}"
-            {% if field.get('hx_trigger', 'change') != 'load' %}hx-include="this"{% endif %}
+            {% if field.get('hx_include') %}hx-include="{{ field.hx_include }}"
+            {% elif field.get('hx_trigger', 'change') != 'load' %}hx-include="this"{% endif %}
             {% endif %}>
         <option value="">-- Select --</option>
         {% if field.choices %}

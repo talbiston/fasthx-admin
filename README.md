@@ -545,6 +545,7 @@ Customize individual form fields with extra attributes or replace their type ent
 | `hx_target` | HTMX `hx-target` selector | `"hx_target": "#other_field"` |
 | `hx_trigger` | HTMX `hx-trigger` event (defaults to `"change"`) | `"hx_trigger": "change"` |
 | `hx_swap` | HTMX `hx-swap` strategy (defaults to `"innerHTML"`) | `"hx_swap": "outerHTML"` |
+| `hx_include` | HTMX `hx-include` selector (defaults to `"this"`, or nothing when `hx_trigger` is `"load"`). Include the target too, so its endpoint can keep the saved value selected when refilling it on `"load, change"` | `"hx_include": "this, #other_field"` |
 | `depends_on` | Checkbox field key (or list of keys) — this field is visible only while **all** of them are checked. Prefix a key with `!` to invert it (holds while *unchecked*). Use `key=value` (or `key=a\|b`) to match a select's value or selected label instead | `"depends_on": ["!wan1_is_pppoe", "!wan1_is_dhcp"]` |
 | `depends_on_any` | Same, but visible while **any** one of them holds | `"depends_on_any": ["is_ha", "is_cluster"]` |
 | `clear_when_hidden` | Whether a field hidden by its `depends_on` conditions is cleared on save instead of writing back the value it still holds. Defaults to `True` — set `False` where the stored value must survive being hidden | `"clear_when_hidden": False` |
