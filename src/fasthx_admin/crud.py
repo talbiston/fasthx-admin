@@ -8,7 +8,7 @@ This replaces Flask-Admin's ModelView with full control over rendering.
 from __future__ import annotations
 
 import csv
-from urllib.parse import quote_plus, urlencode
+from urllib.parse import quote_plus, urlencode, urlsplit
 import functools
 import io
 import json
@@ -2809,6 +2809,29 @@ class CRUDView(_AuditMixin):
         }
 
 
+def _resolve_active_page(active_page: Optional[str], path: str, nav_categories: dict) -> str:
+    """Name of the sidebar link to mark as active.
+
+    A page may pass ``active_page`` itself; it is kept when it names a sidebar
+    link (or is ``"dashboard"``, which base.html renders separately). Otherwise
+    the link whose URL is the longest prefix of the request path wins, so
+    ``/items/12/edit`` marks ``/items`` and custom pages added with
+    ``add_link`` are marked without passing anything.
+    """
+    links = [link for group in nav_categories.values() for link in group]
+    if active_page and (active_page == "dashboard" or any(link["name"] == active_page for link in links)):
+        return active_page
+    path = path.rstrip("/") or "/"
+    best_name, best_len = "", -1
+    for link in links:
+        link_path = urlsplit(link.get("url") or "").path.rstrip("/")
+        if not link_path:
+            continue
+        if (path == link_path or path.startswith(link_path + "/")) and len(link_path) > best_len:
+            best_name, best_len = link["name"], len(link_path)
+    return best_name or active_page or ""
+
+
 class Admin:
     """
     Factory that instantiates CRUDView subclasses, registers them with a
@@ -2911,7 +2934,11 @@ class Admin:
 
             context.setdefault("current_user", user)
             context.setdefault("nav_categories", admin.get_nav_categories(user))
-            context.setdefault("active_page", "")
+            context["active_page"] = _resolve_active_page(
+                context.get("active_page"),
+                request.url.path if request else "",
+                context["nav_categories"],
+            )
             context.setdefault("static_url", admin.static_url)
             context.setdefault("static_version", _STATIC_VERSION)
             context.setdefault("admin_title", admin.title)
