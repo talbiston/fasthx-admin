@@ -39,7 +39,7 @@ class DeviceView(CRUDView):
             "hx_get": "/api/firmware",
             "hx_target": "#firmware",
             "hx_trigger": "load, change",
-            "hx_include": "this, #firmware",
+            "hx_include": "#firmware",
         },
         "firmware": {"type": "select", "choices": [("1", "1")]},
         "region": {
@@ -68,7 +68,7 @@ def _select(html, key):
 
 
 def test_hx_include_overrides_the_default(html):
-    assert 'hx-include="this, #firmware"' in _select(html, "model")
+    assert 'hx-include="#firmware"' in _select(html, "model")
 
 
 def test_default_includes_the_field_itself(html):
